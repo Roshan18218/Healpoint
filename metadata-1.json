@@ -1,0 +1,7 @@
+{
+  "name": "MediCare Connect",
+  "description": "A comprehensive healthcare platform connecting doctors and patients with medical records, AI-driven insights, and emergency services.",
+  "requestFramePermissions": [
+    "geolocation"
+  ]
+}

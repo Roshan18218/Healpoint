@@ -1,0 +1,1254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Heal Point - Healthcare Services</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+      body { font-family: 'Inter', sans-serif; }
+      .fade-in { animation: fadeIn 0.5s ease-in-out; }
+      @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+      
+      /* Splash Screen Animations */
+      @keyframes pulse-logo {
+        0%, 100% { transform: scale(1); }
+        50% { transform: scale(1.05); }
+      }
+      .logo-pulse { animation: pulse-logo 2s infinite ease-in-out; }
+
+      /* Custom scrollbar for better aesthetics */
+      ::-webkit-scrollbar { width: 8px; }
+      ::-webkit-scrollbar-track { background: #f1f5f9; }
+      ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+      ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    </style>
+    <script type="importmap">
+{
+  "imports": {
+    "@google/genai": "https://esm.run/@google/genai",
+    "react": "https://aistudiocdn.com/react@^19.2.0",
+    "lucide-react": "https://aistudiocdn.com/lucide-react@^0.555.0",
+    "react/": "https://aistudiocdn.com/react@^19.2.0/",
+    "@vitejs/plugin-react": "https://esm.sh/@vitejs/plugin-react@^5.1.2",
+    "react-dom/": "https://esm.sh/react-dom@^19.2.1/",
+    "vite": "https://esm.sh/vite@^7.2.7",
+    "path": "https://esm.sh/path@^0.12.7",
+    "url": "https://esm.sh/url@^0.11.4"
+  }
+}
+</script>
+</head>
+<body class="bg-slate-50 text-slate-900 h-screen overflow-hidden flex flex-col">
+
+    <!-- Splash Screen -->
+    <div id="splash-screen" class="fixed inset-0 bg-white z-[100] flex flex-col items-center justify-center transition-opacity duration-700">
+        <div class="logo-pulse mb-6">
+            <svg width="120" height="120" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                    <linearGradient id="splashGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" style="stop-color:#0d9488;stop-opacity:1" />
+                        <stop offset="100%" style="stop-color:#2563eb;stop-opacity:1" />
+                    </linearGradient>
+                    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+                        <feGaussianBlur stdDeviation="3" result="coloredBlur"/>
+                        <feMerge>
+                            <feMergeNode in="coloredBlur"/>
+                            <feMergeNode in="SourceGraphic"/>
+                        </feMerge>
+                    </filter>
+                </defs>
+                <path d="M50 92C25 65 15 50 15 35C15 15.67 30.67 0 50 0C69.33 0 85 15.67 85 35C85 50 75 65 50 92Z" fill="url(#splashGradient)" filter="url(#glow)"/>
+                <path d="M50 20V50M35 35H65" stroke="white" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+        </div>
+        <h1 class="text-4xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-teal-600 to-blue-600 tracking-tight">Heal Point</h1>
+        <p class="text-slate-400 mt-2 text-sm font-medium tracking-wide">YOUR HEALTH, CENTRALIZED</p>
+    </div>
+
+    <div id="app" class="h-full w-full"></div>
+
+    <script type="module">
+      import { GoogleGenAI, Type } from "@google/genai";
+
+      // --- CONFIG & UTILS ---
+      // EDIT HERE: Change the emergency number below to update the Ambulance button
+      const APP_CONFIG = {
+          emergencyNumber: '108' 
+      };
+
+      // API Key Management for portability
+      let API_KEY = typeof process !== 'undefined' ? process.env.API_KEY : '';
+      
+      // Init logic: Check local storage
+      const storedKey = localStorage.getItem('gemini_api_key');
+      if (storedKey && storedKey.length > 10) {
+          API_KEY = storedKey;
+      }
+
+      // Initialize AI only if we have a key
+      let ai = null;
+      if (API_KEY) {
+          try {
+            ai = new GoogleGenAI({ apiKey: API_KEY });
+          } catch (e) {
+            console.error("Failed to init AI:", e);
+          }
+      }
+
+      // Handle Splash Screen
+      window.addEventListener('load', () => {
+          setTimeout(() => {
+              const splash = document.getElementById('splash-screen');
+              if(splash) {
+                  splash.style.opacity = '0';
+                  setTimeout(() => splash.remove(), 700);
+              }
+              // Prompt for key if missing after splash
+              if (!ai) {
+                  window.actions.promptForKey();
+              }
+          }, 2000);
+      });
+
+      // --- SHARED COMPONENTS ---
+      const Components = {
+          Logo: (size = 40) => `
+            <svg width="${size}" height="${size}" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                    <linearGradient id="logoGradient-${size}" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" style="stop-color:#0d9488;stop-opacity:1" />
+                        <stop offset="100%" style="stop-color:#2563eb;stop-opacity:1" />
+                    </linearGradient>
+                </defs>
+                <path d="M50 92C25 65 15 50 15 35C15 15.67 30.67 0 50 0C69.33 0 85 15.67 85 35C85 50 75 65 50 92Z" fill="url(#logoGradient-${size})"/>
+                <path d="M50 20V50M35 35H65" stroke="white" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          `
+      };
+
+      // --- DATA STORE ---
+      const DB = {
+          init() {
+              if (!localStorage.getItem('medicare_patients')) {
+                  const patients = [
+                      { 
+                        id: '1', 
+                        name: 'Nidhi gupta', 
+                        age: 25, 
+                        gender: 'Female', 
+                        contact: '8596321478', 
+                        bloodType: 'A+', 
+                        history: 'Thyroid', 
+                        notes: 'Patient responsive.', 
+                        cycleData: { lastPeriodStart: '2023-10-01', cycleLength: 28 },
+                        pregnancyData: { isPregnant: true, dueDate: '2025-11-20' }
+                      },
+                      { id: '2', name: 'Vraj Panchal', age: 18, gender: 'Male', contact: '8596321478', bloodType: 'O-', history: 'Hypertension', notes: 'Monitor BP.' }
+                  ];
+                  localStorage.setItem('medicare_patients', JSON.stringify(patients));
+              }
+              if (!localStorage.getItem('medicare_prescriptions')) {
+                  localStorage.setItem('medicare_prescriptions', JSON.stringify([{ 
+                      id: 'p1', patientId: '1', date: new Date().toISOString().split('T')[0], 
+                      doctorName: 'Tapan Mehta', instructions: 'Take with food.',
+                      medicines: [{ name: 'Paracetamol', dosage: '500mg', frequency: 'Twice daily', duration: '5 days' }]
+                  }]));
+              }
+              if (!localStorage.getItem('medicare_reports')) localStorage.setItem('medicare_reports', '[]');
+          },
+          get(key) { return JSON.parse(localStorage.getItem(key) || '[]'); },
+          set(key, val) { localStorage.setItem(key, JSON.stringify(val)); },
+          
+          // Helpers
+          getPatients() { return this.get('medicare_patients'); },
+          savePatients(data) { this.set('medicare_patients', data); },
+          getPrescriptions() { return this.get('medicare_prescriptions'); },
+          savePrescriptions(data) { this.set('medicare_prescriptions', data); },
+          getReports() { return this.get('medicare_reports'); },
+          saveReports(data) { this.set('medicare_reports', data); }
+      };
+
+      DB.init();
+
+      // --- APP STATE ---
+      window.appState = {
+          role: null, // 'doctor' | 'patient'
+          user: null, // patient object or doctor string
+          view: 'landing', // current dashboard view
+          currentPatientId: null, 
+          selectedPatientId: null, // For doctor view
+          editingPrescription: null, // For doctor view
+          isLoading: false,
+          aiResponse: null
+      };
+
+      // --- AI SERVICES ---
+      // Removed MockAIService - Real AI only
+
+      const AIService = {
+          async getHealthyTips(medicines) {
+              if (!ai) {
+                  console.warn("AI not initialized. Please set API Key.");
+                  return ["Please configure your Google Gemini API Key to see health tips."];
+              }
+              if (!medicines.length) return ["Drink water.", "Sleep well."];
+              
+              try {
+                  const medList = medicines.map(m => `${m.name} (${m.dosage})`).join(', ');
+                  const response = await ai.models.generateContent({
+                      model: "gemini-2.5-flash",
+                      contents: `For a patient taking ${medList}, list 5 short, specific healthy lifestyle tips. JSON Array of strings.`,
+                      config: { responseMimeType: "application/json", responseSchema: { type: Type.ARRAY, items: { type: Type.STRING } } }
+                  });
+                  return JSON.parse(response.text);
+              } catch (e) { 
+                  console.error("AI Error:", e);
+                  return ["Error generating tips. Check API Key quota."];
+              }
+          },
+          async getFirstAid(query) {
+              if (!ai) {
+                  window.actions.promptForKey();
+                  return "Please configure your Google Gemini API Key to use the AI Assistant.";
+              }
+              try {
+                  const response = await ai.models.generateContent({
+                      model: "gemini-2.5-flash",
+                      contents: `Give step-by-step first aid for: "${query}". \nIMPORTANT: The user is in India. If you mention calling emergency services, YOU MUST USE THE NUMBER ${APP_CONFIG.emergencyNumber} (Do not use 911). Keep it urgent and clear. Add a disclaimer.`,
+                  });
+                  return response.text;
+              } catch (e) { 
+                  console.error("AI Error:", e);
+                  return "Error connecting to AI. Please check your API Key and internet connection.";
+              }
+          },
+          async getPregnancyAdvice(query, week) {
+              if (!ai) {
+                  window.actions.promptForKey();
+                  return "AI Assistant Offline. Please provide API Key.";
+              }
+              try {
+                  const response = await ai.models.generateContent({
+                      model: "gemini-2.5-flash",
+                      contents: `I am ${week} weeks pregnant. ${query}. Keep it short, supportive and medically accurate.`,
+                  });
+                  return response.text;
+              } catch (e) { 
+                  console.error("AI Error:", e);
+                  return "Could not retrieve advice. Please try again later.";
+              }
+          }
+      };
+
+      // --- RENDER FUNCTIONS ---
+      
+      const render = () => {
+          const app = document.getElementById('app');
+          app.innerHTML = ''; // Clear
+
+          if (!window.appState.role) {
+              if (window.appState.view === 'patient_login') {
+                  app.innerHTML = Views.PatientLogin();
+              } else {
+                  app.innerHTML = Views.Landing();
+              }
+          } else if (window.appState.role === 'patient') {
+              app.innerHTML = Views.PatientDashboard();
+          } else if (window.appState.role === 'doctor') {
+              app.innerHTML = Views.DoctorDashboard();
+          }
+          lucide.createIcons();
+      };
+
+      const Views = {
+          Landing: () => `
+            <div class="min-h-screen bg-slate-50 flex items-center justify-center p-4 relative overflow-hidden">
+                <!-- Background decorative shapes -->
+                <div class="absolute top-[-10%] right-[-5%] w-96 h-96 bg-teal-100 rounded-full opacity-50 blur-3xl"></div>
+                <div class="absolute bottom-[-10%] left-[-5%] w-96 h-96 bg-blue-100 rounded-full opacity-50 blur-3xl"></div>
+
+                <div class="bg-white rounded-3xl shadow-2xl p-8 max-w-4xl w-full text-center fade-in z-10 border border-slate-100">
+                     <button onclick="window.actions.promptForKey()" class="absolute top-4 right-4 text-xs bg-slate-100 hover:bg-slate-200 text-slate-500 px-3 py-1 rounded-full flex items-center gap-1 transition">
+                        <i data-lucide="key" class="h-3 w-3"></i> ${ai ? 'Change Key' : 'Enter API Key'}
+                    </button>
+
+                    <div class="mb-12 flex flex-col items-center">
+                        <div class="mb-6 transform hover:scale-105 transition duration-500">
+                            ${Components.Logo(100)}
+                        </div>
+                        <h1 class="text-5xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-teal-600 to-blue-600 mb-3 tracking-tight">Heal Point</h1>
+                        <p class="text-slate-500 text-lg">Next-Gen Healthcare Management System</p>
+                    </div>
+                    
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+                        <button onclick="window.actions.setRole('doctor')" class="group p-8 rounded-2xl border-2 border-slate-100 hover:border-blue-500 hover:shadow-xl bg-white transition-all text-left relative overflow-hidden">
+                            <div class="absolute inset-0 bg-blue-50 transform scale-x-0 group-hover:scale-x-100 transition-transform origin-left duration-500"></div>
+                            <div class="relative z-10">
+                                <div class="h-16 w-16 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center mb-4 group-hover:scale-110 transition shadow-sm"><i data-lucide="stethoscope" class="h-8 w-8"></i></div>
+                                <h3 class="text-2xl font-bold text-slate-800 group-hover:text-blue-700 transition">Doctor Portal</h3>
+                                <p class="text-slate-500 mt-2 text-sm">Manage patients, prescriptions & medical records.</p>
+                            </div>
+                        </button>
+
+                        <button onclick="window.actions.goToPatientLogin()" class="group p-8 rounded-2xl border-2 border-slate-100 hover:border-teal-500 hover:shadow-xl bg-white transition-all text-left relative overflow-hidden">
+                            <div class="absolute inset-0 bg-teal-50 transform scale-x-0 group-hover:scale-x-100 transition-transform origin-left duration-500"></div>
+                            <div class="relative z-10">
+                                <div class="h-16 w-16 bg-teal-100 text-teal-600 rounded-full flex items-center justify-center mb-4 group-hover:scale-110 transition shadow-sm"><i data-lucide="user" class="h-8 w-8"></i></div>
+                                <h3 class="text-2xl font-bold text-slate-800 group-hover:text-teal-700 transition">Patient Portal</h3>
+                                <p class="text-slate-500 mt-2 text-sm">Access your profile, reports & emergency services.</p>
+                            </div>
+                        </button>
+                    </div>
+                    
+                    <div class="mt-12 flex flex-col items-center gap-2">
+                        <div class="text-xs text-slate-400 font-medium">
+                            &copy; 2025 Heal Point. Bringing care closer to you.
+                        </div>
+                        <div class="flex items-center gap-2 cursor-pointer" onclick="window.actions.promptForKey()">
+                             <div class="w-2 h-2 rounded-full ${ai ? 'bg-emerald-500' : 'bg-red-500 animate-pulse'}"></div>
+                             <span class="text-[10px] text-slate-400 uppercase font-bold tracking-wider">${ai ? 'Gemini AI Online' : 'Gemini AI Offline (Key Required)'}</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+          `,
+
+          PatientLogin: () => `
+            <div class="min-h-screen bg-gradient-to-br from-teal-50 to-blue-50 flex items-center justify-center p-4">
+                <div class="bg-white rounded-2xl shadow-xl p-10 max-w-md w-full text-center fade-in border border-slate-100">
+                    <div class="mb-8 flex flex-col items-center">
+                        ${Components.Logo(60)}
+                        <h1 class="text-3xl font-extrabold text-slate-800 mt-4 mb-2">Welcome Back</h1>
+                        <p class="text-slate-500">Login to Heal Point Patient Portal</p>
+                    </div>
+                    <form onsubmit="event.preventDefault(); window.actions.processPatientLogin(this.username.value)">
+                        <div class="text-left mb-6">
+                            <label class="block text-sm font-bold text-slate-700 mb-2">Full Name</label>
+                            <div class="relative group">
+                                <i data-lucide="user" class="absolute left-3 top-3.5 h-5 w-5 text-slate-400 group-focus-within:text-teal-500 transition"></i>
+                                <input name="username" type="text" required placeholder="e.g. Anushyaa Kaithwas" class="w-full pl-10 pr-4 py-3 border border-slate-200 bg-slate-50 rounded-xl focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-none transition" autofocus>
+                            </div>
+                        </div>
+                        <button type="submit" class="w-full bg-teal-600 hover:bg-teal-700 text-white font-bold py-3.5 rounded-xl transition shadow-lg hover:shadow-xl transform active:scale-95 flex items-center justify-center gap-2">
+                            <span>Access Profile</span> <i data-lucide="arrow-right" class="h-4 w-4"></i>
+                        </button>
+                        <button type="button" onclick="window.actions.setView('landing')" class="mt-6 text-slate-500 hover:text-slate-800 text-sm font-medium flex items-center justify-center gap-2 w-full">
+                            <i data-lucide="arrow-left" class="h-4 w-4"></i> Back to Home
+                        </button>
+                    </form>
+                </div>
+            </div>
+          `,
+
+          PatientDashboard: () => {
+              const { view, currentPatientId, aiResponse } = window.appState;
+              const patient = DB.getPatients().find(p => p.id === currentPatientId);
+              
+              if (!patient) return `<div class="p-10 text-center">Loading patient profile...</div>`;
+
+              const prescriptions = DB.getPrescriptions().filter(p => p.patientId === currentPatientId);
+              const reports = DB.getReports().filter(r => r.patientId === currentPatientId);
+              
+              const sidebarLink = (v, icon, label) => `
+                <button onclick="window.actions.setView('${v}')" class="flex items-center gap-3 w-full p-3 rounded-lg transition-all ${view === v || (v === 'womens_health' && (view === 'womens_cycle' || view === 'womens_pregnancy')) ? 'bg-teal-700 shadow-md text-white' : 'hover:bg-teal-800/50 text-teal-100'}">
+                    <i data-lucide="${icon}" class="h-5 w-5"></i> <span class="font-medium">${label}</span>
+                </button>`;
+
+              return `
+              <div class="flex h-screen bg-slate-50">
+                  <aside class="w-72 bg-teal-900 text-white p-6 flex flex-col shrink-0 hidden md:flex shadow-xl z-20">
+                      <div class="flex items-center gap-3 mb-10 pl-2">
+                          ${Components.Logo(32)}
+                          <span class="text-2xl font-extrabold tracking-tight">Heal Point</span>
+                      </div>
+                      <nav class="space-y-2 flex-1">
+                          ${sidebarLink('home', 'layout-dashboard', 'Dashboard')}
+                          ${sidebarLink('records', 'folder-open', 'Medical Records')}
+                          ${patient.gender === 'Female' ? sidebarLink('womens_health', 'heart-handshake', "Women's Health") : ''}
+                          ${sidebarLink('first_aid', 'life-buoy', 'First Aid AI')}
+                      </nav>
+                      <button onclick="window.actions.logout()" class="mt-auto flex items-center gap-3 text-teal-200 hover:text-white p-3 rounded-lg hover:bg-teal-800 transition">
+                          <i data-lucide="log-out" class="h-5 w-5"></i> Log Out
+                      </button>
+                  </aside>
+                  <main class="flex-1 overflow-y-auto flex flex-col relative">
+                     <!-- Header -->
+                     <header class="bg-white/80 backdrop-blur-md border-b p-4 px-6 flex justify-between items-center sticky top-0 z-10">
+                        <div class="flex items-center gap-4">
+                             <div class="md:hidden">
+                                <button onclick="window.actions.setView('home')" class="text-teal-700"><i data-lucide="menu"></i></button>
+                             </div>
+                             <div>
+                                 <h1 class="text-xl font-bold text-slate-800 capitalize">
+                                    ${view === 'home' ? 'Overview' : view.replace('womens_', '').replace('_', ' ')}
+                                 </h1>
+                                 <p class="text-xs text-slate-500 hidden sm:block">Welcome back, ${patient.name}</p>
+                             </div>
+                        </div>
+                        <div class="flex items-center gap-4">
+                            <button onclick="window.actions.setView('emergency')" class="bg-red-500 hover:bg-red-600 text-white px-5 py-2 rounded-full font-bold flex items-center gap-2 shadow-lg shadow-red-200 hover:shadow-red-300 transition-all transform hover:-translate-y-0.5">
+                                <i data-lucide="siren" class="h-5 w-5 animate-pulse"></i> <span>SOS</span>
+                            </button>
+                            <div class="h-10 w-10 bg-teal-100 rounded-full flex items-center justify-center font-bold text-teal-800 border-2 border-teal-200 shadow-sm">
+                                ${patient.name[0]}
+                            </div>
+                        </div>
+                     </header>
+                     
+                     <!-- Content -->
+                     <div class="p-6 md:p-8 max-w-7xl mx-auto w-full fade-in">
+                        ${Views.PatientContent(view, patient, prescriptions, reports, aiResponse)}
+                     </div>
+                  </main>
+              </div>`;
+          },
+
+          PatientContent: (view, patient, prescriptions, reports, aiResponse) => {
+              if (view === 'womens_health') return `
+                  <div class="max-w-4xl mx-auto">
+                      <div class="text-center mb-10">
+                          <h2 class="text-3xl font-extrabold text-slate-800 mb-2">Women's Wellness Hub</h2>
+                          <p class="text-slate-500">Holistic care tailored to every stage of your journey.</p>
+                      </div>
+                      <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+                          <!-- Cycle Option -->
+                          <button onclick="window.actions.setView('womens_cycle')" class="group relative overflow-hidden bg-white p-8 rounded-3xl shadow-xl shadow-pink-100 border border-pink-100 hover:border-pink-300 transition-all text-left transform hover:-translate-y-1">
+                              <div class="absolute top-0 right-0 p-8 opacity-10 group-hover:opacity-20 transition"><i data-lucide="calendar-heart" class="h-40 w-40 text-pink-500"></i></div>
+                              <div class="relative z-10">
+                                  <div class="h-14 w-14 bg-pink-100 text-pink-500 rounded-2xl flex items-center justify-center mb-6 shadow-sm group-hover:scale-110 transition"><i data-lucide="calendar" class="h-7 w-7"></i></div>
+                                  <h3 class="text-2xl font-bold text-slate-800 mb-2 group-hover:text-pink-600 transition">Cycle Tracker</h3>
+                                  <p class="text-slate-500 leading-relaxed">Track periods, predict ovulation windows, and monitor monthly symptoms.</p>
+                                  <div class="mt-6 flex items-center gap-2 text-pink-600 font-bold text-sm">Access Tracker <i data-lucide="arrow-right" class="h-4 w-4"></i></div>
+                              </div>
+                          </button>
+
+                          <!-- Pregnancy Option -->
+                          <button onclick="window.actions.setView('womens_pregnancy')" class="group relative overflow-hidden bg-white p-8 rounded-3xl shadow-xl shadow-purple-100 border border-purple-100 hover:border-purple-300 transition-all text-left transform hover:-translate-y-1">
+                              <div class="absolute top-0 right-0 p-8 opacity-10 group-hover:opacity-20 transition"><i data-lucide="baby" class="h-40 w-40 text-purple-500"></i></div>
+                              <div class="relative z-10">
+                                  <div class="h-14 w-14 bg-purple-100 text-purple-500 rounded-2xl flex items-center justify-center mb-6 shadow-sm group-hover:scale-110 transition"><i data-lucide="baby" class="h-7 w-7"></i></div>
+                                  <h3 class="text-2xl font-bold text-slate-800 mb-2 group-hover:text-purple-600 transition">Pregnancy Journey</h3>
+                                  <p class="text-slate-500 leading-relaxed">Week-by-week guidance, baby growth tracking, and AI health insights.</p>
+                                  <div class="mt-6 flex items-center gap-2 text-purple-600 font-bold text-sm">Start Journey <i data-lucide="arrow-right" class="h-4 w-4"></i></div>
+                              </div>
+                          </button>
+                      </div>
+                  </div>
+              `;
+
+              if (view === 'womens_pregnancy') {
+                  const pregData = patient.pregnancyData || {};
+                  
+                  if (!pregData.isPregnant) {
+                      return `
+                      <div class="max-w-xl mx-auto bg-white p-8 rounded-2xl shadow-lg border border-purple-100 text-center">
+                          <div class="w-20 h-20 bg-purple-100 text-purple-500 rounded-full flex items-center justify-center mx-auto mb-6"><i data-lucide="baby" class="h-10 w-10"></i></div>
+                          <h2 class="text-2xl font-bold text-slate-800 mb-4">Start Your Pregnancy Journey</h2>
+                          <p class="text-slate-500 mb-8">Setup your profile to get weekly updates and health tips tailored to you.</p>
+                          <form onsubmit="event.preventDefault(); window.actions.savePregnancy(this.duedate.value)">
+                              <label class="block text-left text-sm font-bold text-slate-700 mb-2">Estimated Due Date</label>
+                              <input type="date" name="duedate" required class="w-full p-4 border border-slate-200 rounded-xl mb-6 focus:ring-2 focus:ring-purple-500 outline-none">
+                              <button type="submit" class="w-full bg-purple-600 text-white font-bold py-4 rounded-xl hover:bg-purple-700 transition shadow-lg shadow-purple-200">Start Tracking</button>
+                          </form>
+                          <button onclick="window.actions.setView('womens_health')" class="mt-4 text-slate-400 hover:text-slate-600 text-sm">Cancel</button>
+                      </div>`;
+                  }
+
+                  // Calculate weeks
+                  const today = new Date();
+                  const due = new Date(pregData.dueDate);
+                  const diffTime = due - today;
+                  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+                  const weeksPregnant = 40 - Math.floor(diffDays / 7);
+                  const trimester = weeksPregnant < 13 ? 1 : weeksPregnant < 27 ? 2 : 3;
+
+                  // Simple fruit logic
+                  const fruits = ["Poppy Seed", "Sesame Seed", "Lentil", "Blueberry", "Kidney Bean", "Grape", "Kumquat", "Fig", "Lime", "Plum", "Peach", "Lemon", "Nectarine", "Avocado", "Onion", "Sweet Potato", "Mango", "Banana", "Pomegranate", "Papaya", "Grapefruit", "Cantaloupe", "Caulfiower", "Lettuce", "Rutabaga", "Eggplant", "Cucumber", "Pineapple", "Squash", "Durian", "Watermelon", "Pumpkin"];
+                  const fruit = fruits[Math.max(0, Math.min(fruits.length - 1, weeksPregnant - 4))] || "Pumpkin";
+
+                  return `
+                  <div class="max-w-3xl mx-auto">
+                      <button onclick="window.actions.setView('womens_health')" class="mb-4 flex items-center gap-2 text-slate-500 hover:text-purple-600 transition font-medium"><i data-lucide="arrow-left" class="h-4 w-4"></i> Back to Hub</button>
+                      
+                      <!-- Header Card -->
+                      <div class="bg-gradient-to-r from-purple-500 to-indigo-600 p-8 rounded-3xl shadow-xl text-white mb-8 relative overflow-hidden">
+                          <div class="absolute right-0 top-0 opacity-10 transform translate-x-10 -translate-y-10"><i data-lucide="baby" class="h-64 w-64"></i></div>
+                          <div class="relative z-10">
+                              <div class="text-purple-100 font-bold uppercase tracking-wider text-sm mb-1">Trimester ${trimester}</div>
+                              <h2 class="text-4xl font-extrabold mb-2">Week ${weeksPregnant}</h2>
+                              <p class="text-purple-100 opacity-90">Only ${Math.floor(diffDays / 7)} weeks and ${diffDays % 7} days to go!</p>
+                          </div>
+                      </div>
+
+                      <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+                          <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 flex items-center gap-6">
+                              <div class="h-20 w-20 bg-yellow-100 rounded-full flex items-center justify-center text-4xl shrink-0 shadow-inner">🍋</div>
+                              <div>
+                                  <div class="text-sm text-slate-400 font-bold uppercase">Baby Size</div>
+                                  <div class="text-xl font-bold text-slate-800">Size of a ${fruit}</div>
+                              </div>
+                          </div>
+                          <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 flex items-center gap-6">
+                              <div class="h-20 w-20 bg-pink-100 text-pink-500 rounded-full flex items-center justify-center shrink-0 shadow-inner"><i data-lucide="calendar" class="h-8 w-8"></i></div>
+                              <div>
+                                  <div class="text-sm text-slate-400 font-bold uppercase">Estimated Due Date</div>
+                                  <div class="text-xl font-bold text-slate-800">${new Date(pregData.dueDate).toLocaleDateString()}</div>
+                              </div>
+                          </div>
+                      </div>
+
+                      <!-- AI Assistant -->
+                      <div class="bg-white p-8 rounded-2xl shadow-lg border border-purple-100">
+                          <div class="flex items-center gap-3 mb-6">
+                             <div class="bg-purple-100 p-3 rounded-full text-purple-600"><i data-lucide="sparkles" class="h-6 w-6"></i></div>
+                             <div>
+                                <h3 class="text-xl font-bold text-slate-800">Pregnancy Assistant</h3>
+                                <p class="text-slate-500 text-sm">Ask about diet, symptoms, or safe exercises</p>
+                             </div>
+                          </div>
+                          <div class="flex gap-3 mb-4">
+                              <input type="text" id="preg-input" placeholder="e.g. Is it safe to eat spicy food?" class="flex-1 border-slate-200 bg-slate-50 border p-4 rounded-xl outline-none focus:ring-2 focus:ring-purple-500 focus:bg-white transition">
+                              <button onclick="window.actions.askPregnancy(${weeksPregnant})" class="bg-purple-600 text-white px-6 rounded-xl font-bold hover:bg-purple-700 shadow-md transition">Ask</button>
+                          </div>
+                          <div id="preg-ai-res" class="hidden bg-purple-50 p-6 rounded-xl border border-purple-100 text-slate-700 leading-relaxed text-sm"></div>
+                      </div>
+                  </div>
+                  `;
+              }
+
+              if (view === 'emergency') return `
+                  <div class="max-w-4xl mx-auto space-y-8">
+                      <div class="bg-red-50 border-l-4 border-red-500 p-6 rounded-r-xl shadow-sm">
+                          <h3 class="font-bold text-lg text-red-800 flex items-center gap-2"><i data-lucide="alert-triangle"></i> EMERGENCY MODE</h3>
+                          <p class="text-red-700 mt-1">Please use these services only in case of a genuine medical emergency.</p>
+                      </div>
+                      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                          <button onclick="window.actions.callAmbulance()" class="bg-red-600 text-white p-12 rounded-3xl shadow-xl shadow-red-200 flex flex-col items-center gap-4 text-3xl font-bold hover:bg-red-700 transition transform active:scale-95 group relative overflow-hidden">
+                              <div class="absolute inset-0 bg-red-500 transform scale-y-0 group-hover:scale-y-100 transition-transform origin-bottom duration-500"></div>
+                              <i data-lucide="phone-call" class="h-16 w-16 relative z-10 animate-pulse"></i> 
+                              <span class="relative z-10">CALL ${APP_CONFIG.emergencyNumber}</span>
+                          </button>
+                          <div class="bg-white p-8 rounded-3xl shadow-lg border border-slate-100 flex flex-col justify-between">
+                              <div>
+                                  <h3 class="font-bold text-2xl mb-4 flex items-center gap-3 text-slate-800"><i data-lucide="map-pin" class="text-blue-500 fill-blue-100"></i> Hospital Locator</h3>
+                                  <p class="text-slate-600 mb-8 leading-relaxed">Instantly locate the nearest trauma centers and hospitals using your device's geolocation.</p>
+                              </div>
+                              <a href="https://www.google.com/maps/search/hospitals+near+me" target="_blank" class="block w-full bg-blue-600 text-white text-center py-4 rounded-xl font-bold hover:bg-blue-700 transition shadow-lg shadow-blue-200">
+                                  Find Nearest Hospital
+                              </a>
+                          </div>
+                      </div>
+                  </div>
+              `;
+
+              if (view === 'first_aid') return `
+                  <div class="max-w-3xl mx-auto">
+                      <div class="bg-white p-8 rounded-2xl shadow-lg border border-slate-100 mb-8">
+                          <div class="flex items-center gap-3 mb-6">
+                             <div class="bg-teal-100 p-3 rounded-full text-teal-600"><i data-lucide="bot" class="h-8 w-8"></i></div>
+                             <div>
+                                <h3 class="text-xl font-bold text-slate-800">Heal Point AI Assistant</h3>
+                                <p class="text-slate-500 text-sm">Ask about any first aid procedure</p>
+                             </div>
+                          </div>
+                          <div class="flex gap-3 mb-2">
+                              <input type="text" id="fa-input" placeholder="Describe emergency e.g. 'Child swallowed coin'" class="flex-1 border-slate-200 bg-slate-50 border p-4 rounded-xl outline-none focus:ring-2 focus:ring-teal-500 focus:bg-white transition">
+                              <button onclick="window.actions.askFirstAid()" class="bg-teal-600 text-white px-8 rounded-xl font-bold hover:bg-teal-700 shadow-md transition">Ask</button>
+                          </div>
+                          ${aiResponse ? `<div class="mt-6 p-6 bg-slate-50 text-slate-800 border border-slate-200 rounded-xl whitespace-pre-wrap leading-relaxed shadow-inner">${aiResponse}</div>` : ''}
+                      </div>
+                      
+                      <h3 class="font-bold text-slate-700 mb-4 px-2">Common Protocols</h3>
+                      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                          <button class="bg-white p-6 rounded-xl border border-slate-200 hover:border-blue-400 hover:shadow-md transition text-center group" onclick="window.actions.presetFA('CPR')">
+                              <div class="bg-blue-50 text-blue-600 w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-3 group-hover:scale-110 transition"><i data-lucide="heart-pulse"></i></div>
+                              <span class="font-bold text-slate-700 group-hover:text-blue-600">CPR Guide</span>
+                          </button>
+                          <button class="bg-white p-6 rounded-xl border border-slate-200 hover:border-orange-400 hover:shadow-md transition text-center group" onclick="window.actions.presetFA('Burns')">
+                              <div class="bg-orange-50 text-orange-600 w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-3 group-hover:scale-110 transition"><i data-lucide="flame"></i></div>
+                              <span class="font-bold text-slate-700 group-hover:text-orange-600">Treating Burns</span>
+                          </button>
+                          <button class="bg-white p-6 rounded-xl border border-slate-200 hover:border-red-400 hover:shadow-md transition text-center group" onclick="window.actions.presetFA('Bleeding')">
+                              <div class="bg-red-50 text-red-600 w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-3 group-hover:scale-110 transition"><i data-lucide="droplet"></i></div>
+                              <span class="font-bold text-slate-700 group-hover:text-red-600">Stop Bleeding</span>
+                          </button>
+                      </div>
+                  </div>
+              `;
+
+              if (view === 'womens_cycle') return `
+                  <div class="max-w-2xl mx-auto">
+                      <button onclick="window.actions.setView('womens_health')" class="mb-4 flex items-center gap-2 text-slate-500 hover:text-pink-600 transition font-medium"><i data-lucide="arrow-left" class="h-4 w-4"></i> Back to Hub</button>
+                      
+                      <div class="bg-white p-8 rounded-2xl shadow-xl border-t-8 border-pink-400 mb-6 relative overflow-hidden">
+                          <div class="absolute top-0 right-0 p-8 opacity-10"><i data-lucide="heart" class="h-40 w-40 text-pink-500"></i></div>
+                          <h2 class="text-2xl font-bold text-pink-600 mb-8 flex items-center gap-3 relative z-10"><i data-lucide="calendar-heart"></i> Cycle Tracker</h2>
+                          <div class="flex gap-6 mb-8 relative z-10">
+                              <div class="bg-pink-50 p-4 rounded-xl flex-1 text-center">
+                                  <p class="text-pink-400 text-xs font-bold uppercase tracking-wide mb-1">Last Period</p>
+                                  <p class="font-bold text-2xl text-slate-800">${patient.cycleData ? patient.cycleData.lastPeriodStart : 'Not Set'}</p>
+                              </div>
+                              <div class="bg-pink-50 p-4 rounded-xl flex-1 text-center">
+                                  <p class="text-pink-400 text-xs font-bold uppercase tracking-wide mb-1">Cycle Length</p>
+                                  <p class="font-bold text-2xl text-slate-800">${patient.cycleData ? patient.cycleData.cycleLength : 28} <span class="text-base font-normal text-slate-500">days</span></p>
+                              </div>
+                          </div>
+                          <div class="text-center bg-slate-50 rounded-xl p-6 relative z-10 border border-slate-100">
+                             <p class="text-slate-500 font-medium mb-2">Next period expected in</p>
+                             <div class="text-5xl font-black text-pink-500 tracking-tight">12 Days</div>
+                          </div>
+                      </div>
+                      <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                          <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2"><i data-lucide="sparkles" class="text-yellow-500"></i> Wellness Tips</h3>
+                          <ul class="space-y-3 text-sm text-slate-600">
+                              <li class="flex items-start gap-3"><i data-lucide="check-circle-2" class="h-5 w-5 text-pink-400 shrink-0"></i> <span>Apply a heating pad to lower abdomen to relieve cramps.</span></li>
+                              <li class="flex items-start gap-3"><i data-lucide="check-circle-2" class="h-5 w-5 text-pink-400 shrink-0"></i> <span>Stay hydrated and avoid caffeine to reduce bloating.</span></li>
+                              <li class="flex items-start gap-3"><i data-lucide="check-circle-2" class="h-5 w-5 text-pink-400 shrink-0"></i> <span>Light yoga or stretching can improve blood flow.</span></li>
+                          </ul>
+                      </div>
+                  </div>
+              `;
+
+              if (view === 'records') return `
+                  <div class="space-y-8">
+                      <section>
+                          <div class="flex items-center justify-between mb-4">
+                              <h3 class="text-xl font-bold text-slate-800">My Prescriptions</h3>
+                              <span class="text-xs font-bold text-slate-400 bg-slate-100 px-2 py-1 rounded">${prescriptions.length} Records</span>
+                          </div>
+                          <div class="grid gap-4">
+                              ${prescriptions.map(p => `
+                                  <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 hover:shadow-md transition">
+                                      <div class="flex justify-between border-b border-slate-100 pb-4 mb-4">
+                                          <div class="flex items-center gap-3">
+                                              <div class="bg-blue-50 p-2 rounded-lg text-blue-600"><i data-lucide="user-md"></i></div>
+                                              <div>
+                                                  <div class="font-bold text-slate-800">Dr. ${p.doctorName}</div>
+                                                  <div class="text-xs text-slate-500">${p.date}</div>
+                                              </div>
+                                          </div>
+                                          <span class="bg-blue-50 text-blue-700 text-xs font-bold px-3 py-1 h-fit rounded-full">Active</span>
+                                      </div>
+                                      <div class="space-y-3">
+                                          ${p.medicines.map(m => `
+                                            <div class="bg-slate-50 p-3 rounded-xl flex justify-between text-sm items-center">
+                                                <div class="flex items-center gap-2"><div class="w-2 h-2 rounded-full bg-teal-500"></div> <span class="font-bold text-slate-700">${m.name}</span></div>
+                                                <span class="text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-100 text-xs">${m.dosage} • ${m.frequency}</span>
+                                            </div>`).join('')}
+                                      </div>
+                                      <div class="mt-4 flex gap-2 items-start text-sm text-slate-600 bg-amber-50 p-3 rounded-lg border border-amber-100">
+                                        <i data-lucide="info" class="h-4 w-4 text-amber-500 mt-0.5 shrink-0"></i>
+                                        <span class="italic">${p.instructions}</span>
+                                      </div>
+                                  </div>
+                              `).join('') || '<div class="p-8 text-center bg-white rounded-2xl border border-slate-200 text-slate-400">No prescriptions found.</div>'}
+                          </div>
+                      </section>
+                      <section>
+                          <h3 class="text-xl font-bold text-slate-800 mb-4">Reports & Labs</h3>
+                          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                              ${reports.map(r => `
+                                  <div class="bg-white p-5 rounded-2xl border border-slate-200 hover:border-teal-200 hover:shadow-md transition cursor-pointer group">
+                                      <div class="flex items-center gap-3 mb-4">
+                                          <div class="h-12 w-12 bg-orange-50 text-orange-500 rounded-xl flex items-center justify-center group-hover:bg-orange-100 transition"><i data-lucide="file-text" class="h-6 w-6"></i></div>
+                                          <div class="truncate flex-1">
+                                              <div class="font-bold text-slate-800 truncate">${r.title}</div>
+                                              <div class="text-xs text-slate-500">${r.date}</div>
+                                          </div>
+                                      </div>
+                                      <div class="text-xs bg-slate-50 p-2 rounded-lg mb-3 break-all font-mono text-slate-600 border border-slate-100">${r.fileName || 'document.pdf'}</div>
+                                      <div class="flex justify-between items-center mt-2">
+                                         <span class="text-xs text-slate-400 italic">${r.notes || 'No notes'}</span>
+                                         <i data-lucide="download" class="h-4 w-4 text-slate-400 hover:text-teal-600"></i>
+                                      </div>
+                                  </div>
+                              `).join('') || '<div class="col-span-full p-8 text-center bg-white rounded-2xl border border-slate-200 text-slate-400">No reports uploaded.</div>'}
+                          </div>
+                      </section>
+                  </div>
+              `;
+
+              // Home Dashboard
+              return `
+                  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                      <!-- Left Column -->
+                      <div class="lg:col-span-2 space-y-6">
+                          <!-- Profile Card -->
+                          <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 flex flex-col md:flex-row gap-6 items-center md:items-start">
+                              <div class="h-24 w-24 rounded-full bg-gradient-to-br from-teal-100 to-blue-100 flex items-center justify-center text-3xl font-bold text-teal-700 shadow-inner">
+                                  ${patient.name[0]}
+                              </div>
+                              <div class="flex-1 text-center md:text-left">
+                                  <h2 class="text-2xl font-bold text-slate-800">${patient.name}</h2>
+                                  <p class="text-slate-500 mb-4">Patient ID: #${patient.id}</p>
+                                  <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
+                                      <div class="bg-slate-50 p-2 rounded-lg border border-slate-100">
+                                          <span class="text-slate-400 block text-xs uppercase font-bold">Age</span> 
+                                          <span class="font-semibold text-slate-700">${patient.age}</span>
+                                      </div>
+                                      <div class="bg-slate-50 p-2 rounded-lg border border-slate-100">
+                                          <span class="text-slate-400 block text-xs uppercase font-bold">Blood</span> 
+                                          <span class="font-semibold text-slate-700">${patient.bloodType}</span>
+                                      </div>
+                                      <div class="bg-slate-50 p-2 rounded-lg border border-slate-100">
+                                          <span class="text-slate-400 block text-xs uppercase font-bold">Gender</span> 
+                                          <span class="font-semibold text-slate-700">${patient.gender}</span>
+                                      </div>
+                                      <div class="bg-slate-50 p-2 rounded-lg border border-slate-100">
+                                          <span class="text-slate-400 block text-xs uppercase font-bold">Condition</span> 
+                                          <span class="font-semibold text-slate-700 truncate">${patient.history}</span>
+                                      </div>
+                                  </div>
+                              </div>
+                          </div>
+
+                          <!-- Medications -->
+                          <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                               <h2 class="text-lg font-bold mb-4 flex items-center gap-2"><i data-lucide="pill" class="text-teal-600"></i> Active Medications</h2>
+                               <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                   ${prescriptions.flatMap(p => p.medicines).map(m => `
+                                       <div class="bg-indigo-50 p-4 rounded-xl border border-indigo-100 flex items-center gap-4">
+                                          <div class="h-10 w-10 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-600"><i data-lucide="tablets" class="h-5 w-5"></i></div>
+                                          <div>
+                                              <div class="font-bold text-indigo-900">${m.name}</div>
+                                              <div class="text-xs text-indigo-600 font-medium">${m.frequency} • ${m.dosage}</div>
+                                          </div>
+                                       </div>
+                                   `).join('') || '<div class="col-span-2 text-slate-400 text-center py-4 bg-slate-50 rounded-xl">No active medications.</div>'}
+                               </div>
+                          </div>
+                      </div>
+
+                      <!-- Right Column -->
+                      <div class="space-y-6">
+                          <!-- AI Tips -->
+                          <div class="bg-gradient-to-b from-emerald-50 to-white p-6 rounded-2xl shadow-sm border border-emerald-100 h-full">
+                              <h2 class="text-lg font-bold mb-4 text-emerald-800 flex items-center gap-2"><i data-lucide="sparkles" class="h-5 w-5"></i> Heal Point AI Tips</h2>
+                              <ul id="health-tips-list" class="space-y-4">
+                                 <li class="flex items-center gap-2 text-emerald-600 animate-pulse"><i data-lucide="loader-2" class="animate-spin"></i> Personalizing for you...</li>
+                              </ul>
+                          </div>
+                      </div>
+                  </div>
+              `;
+          },
+
+          DoctorDashboard: () => {
+              const { view, selectedPatientId } = window.appState;
+              const patients = DB.getPatients();
+              
+              let content = '';
+              if (view === 'add_patient') {
+                  content = Views.DoctorAddPatient();
+              } else if (selectedPatientId) {
+                  content = Views.DoctorPatientDetail(selectedPatientId);
+              } else {
+                  content = Views.DoctorPatientList(patients);
+              }
+
+              return `
+              <div class="flex h-screen bg-slate-100">
+                 <aside class="w-64 bg-slate-900 text-white p-6 flex flex-col shrink-0 hidden md:flex shadow-2xl z-20">
+                    <div class="flex items-center gap-3 mb-10 text-blue-400 pl-2">
+                        ${Components.Logo(28)}
+                        <span class="text-lg font-bold text-white tracking-wide">Heal Point Doc</span>
+                    </div>
+                    <nav class="space-y-2">
+                        <button onclick="window.actions.docView('list')" class="w-full text-left p-3 rounded-lg flex items-center gap-3 transition-colors ${!selectedPatientId && view === 'home' ? 'bg-blue-600 shadow-lg text-white' : 'hover:bg-slate-800 text-slate-300 hover:text-white'}"><i data-lucide="users" class="h-5 w-5"></i> My Patients</button>
+                        <button onclick="window.actions.docView('add_patient')" class="w-full text-left p-3 rounded-lg flex items-center gap-3 transition-colors ${view === 'add_patient' ? 'bg-blue-600 shadow-lg text-white' : 'hover:bg-slate-800 text-slate-300 hover:text-white'}"><i data-lucide="user-plus" class="h-5 w-5"></i> Add Patient</button>
+                    </nav>
+                    <button onclick="window.actions.logout()" class="mt-auto text-sm text-slate-400 hover:text-white text-left p-2 flex items-center gap-2"><i data-lucide="log-out" class="h-4 w-4"></i> Sign Out</button>
+                 </aside>
+                 <main class="flex-1 p-8 overflow-y-auto">
+                    ${content}
+                 </main>
+              </div>
+              `;
+          },
+
+          DoctorPatientList: (patients) => `
+              <div class="flex justify-between items-center mb-6">
+                  <h2 class="text-2xl font-bold text-slate-800">Patient Directory</h2>
+                  <button onclick="window.actions.docView('add_patient')" class="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-bold flex items-center gap-2 hover:bg-blue-700 shadow-md"><i data-lucide="plus"></i> Add New</button>
+              </div>
+              <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                  <table class="w-full text-left">
+                      <thead class="bg-slate-50 text-slate-500 text-xs font-bold uppercase tracking-wider border-b border-slate-100">
+                        <tr>
+                            <th class="p-5">Name</th>
+                            <th class="p-5">Condition</th>
+                            <th class="p-5">Contact</th>
+                            <th class="p-5 text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody class="divide-y divide-slate-50">
+                          ${patients.map(p => `
+                              <tr class="hover:bg-blue-50/50 transition cursor-pointer" onclick="window.actions.selectPatient('${p.id}')">
+                                  <td class="p-5">
+                                      <div class="font-bold text-slate-800 text-lg">${p.name}</div>
+                                      <div class="text-xs text-slate-400 font-medium">${p.age} Yrs • ${p.gender}</div>
+                                  </td>
+                                  <td class="p-5">
+                                      <span class="bg-slate-100 text-slate-600 px-3 py-1 rounded-full text-xs font-bold">${p.history}</span>
+                                  </td>
+                                  <td class="p-5 text-slate-500 font-mono text-sm">${p.contact}</td>
+                                  <td class="p-5 text-right flex justify-end gap-2 items-center">
+                                      <button onclick="event.stopPropagation(); window.actions.deletePatient('${p.id}')" class="text-red-500 hover:bg-red-50 p-2 rounded-full transition relative z-10" title="Remove Patient"><i data-lucide="trash-2" class="h-5 w-5"></i></button>
+                                      <button class="text-blue-600 hover:bg-blue-100 p-2 rounded-full transition"><i data-lucide="chevron-right"></i></button>
+                                  </td>
+                              </tr>
+                          `).join('')}
+                      </tbody>
+                  </table>
+              </div>
+          `,
+
+          DoctorAddPatient: () => `
+              <div class="max-w-xl mx-auto bg-white p-8 rounded-2xl shadow-lg border border-slate-100 mt-10">
+                  <h2 class="text-2xl font-bold mb-6 text-slate-800 flex items-center gap-3">
+                      <div class="bg-blue-100 p-2 rounded-lg text-blue-600"><i data-lucide="user-plus"></i></div>
+                      Register New Patient
+                  </h2>
+                  <form onsubmit="event.preventDefault(); window.actions.saveNewPatient(this)" class="space-y-5">
+                      <div><label class="text-sm font-bold text-slate-700 block mb-1">Full Name</label><input name="name" required class="w-full border border-slate-300 p-3 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none transition" placeholder="e.g. Akshay Khanna"></div>
+                      <div class="grid grid-cols-3 gap-4">
+                          <div><label class="text-sm font-bold text-slate-700 block mb-1">Age</label><input name="age" type="number" required class="w-full border border-slate-300 p-3 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none transition"></div>
+                          <div>
+                              <label class="text-sm font-bold text-slate-700 block mb-1">Gender</label>
+                              <select name="gender" onchange="const el = document.getElementById('female-specific'); if(this.value === 'Female') { el.classList.remove('hidden'); el.classList.add('block'); } else { el.classList.add('hidden'); el.classList.remove('block'); }" class="w-full border border-slate-300 p-3 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none transition bg-white">
+                                  <option value="Male">Male</option>
+                                  <option value="Female">Female</option>
+                                  <option value="Other">Other</option>
+                              </select>
+                          </div>
+                          <div><label class="text-sm font-bold text-slate-700 block mb-1">Blood Group</label><select name="bloodType" class="w-full border border-slate-300 p-3 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none transition bg-white"><option>Unknown</option><option>A+</option><option>A-</option><option>B+</option><option>B-</option><option>AB+</option><option>AB-</option><option>O+</option><option>O-</option></select></div>
+                      </div>
+                      <div><label class="text-sm font-bold text-slate-700 block mb-1">Contact</label><input name="contact" required class="w-full border border-slate-300 p-3 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none transition" placeholder="Phone number"></div>
+                      
+                      <!-- Female Specific Section -->
+                      <div id="female-specific" class="hidden space-y-5 bg-pink-50 p-5 rounded-xl border border-pink-100">
+                          <h4 class="font-bold text-pink-700 flex items-center gap-2 text-sm uppercase tracking-wide"><i data-lucide="flower-2"></i> Women's Health Details</h4>
+                          <div><label class="text-sm font-bold text-slate-700 block mb-1">Last Cycle Start</label><input name="lastCycle" type="date" class="w-full border border-slate-300 p-3 rounded-lg focus:ring-2 focus:ring-pink-500 outline-none transition bg-white"></div>
+                          
+                          <div class="grid grid-cols-2 gap-4">
+                               <div>
+                                  <label class="text-sm font-bold text-slate-700 block mb-1">Is Pregnant?</label>
+                                  <select name="isPregnant" onchange="const dd = document.getElementById('due-date-container'); if(this.value === 'true') { dd.classList.remove('opacity-50', 'pointer-events-none'); document.getElementById('due-date-input').required = true; } else { dd.classList.add('opacity-50', 'pointer-events-none'); document.getElementById('due-date-input').required = false; document.getElementById('due-date-input').value = ''; }" class="w-full border border-slate-300 p-3 rounded-lg focus:ring-2 focus:ring-pink-500 outline-none bg-white">
+                                      <option value="false">No</option>
+                                      <option value="true">Yes</option>
+                                  </select>
+                               </div>
+                               <div id="due-date-container" class="opacity-50 pointer-events-none transition-opacity">
+                                  <label class="text-sm font-bold text-slate-700 block mb-1">Due Date</label>
+                                  <input name="dueDate" id="due-date-input" type="date" class="w-full border border-slate-300 p-3 rounded-lg focus:ring-2 focus:ring-pink-500 outline-none transition bg-white">
+                               </div>
+                          </div>
+                      </div>
+
+                      <div><label class="text-sm font-bold text-slate-700 block mb-1">Medical History</label><textarea name="history" class="w-full border border-slate-300 p-3 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none transition" rows="3" placeholder="Known conditions..."></textarea></div>
+                      <div class="flex gap-4 pt-4">
+                          <button type="submit" class="bg-blue-600 text-white px-8 py-3 rounded-xl hover:bg-blue-700 font-bold shadow-lg transition">Create Profile</button>
+                          <button type="button" onclick="window.actions.docView('list')" class="bg-slate-100 text-slate-600 px-6 py-3 rounded-xl hover:bg-slate-200 font-bold transition">Cancel</button>
+                      </div>
+                  </form>
+              </div>
+          `,
+
+          DoctorPatientDetail: (id) => {
+              const p = DB.getPatients().find(x => x.id === id);
+              const prescriptions = DB.getPrescriptions().filter(x => x.patientId === id);
+              const reports = DB.getReports().filter(x => x.patientId === id);
+              
+              const { editingPrescription } = window.appState;
+
+              if (editingPrescription) {
+                  return Views.PrescriptionEditor(editingPrescription);
+              }
+
+              return `
+                  <button onclick="window.actions.selectPatient(null)" class="text-slate-500 hover:text-slate-800 mb-6 flex items-center gap-2 font-medium hover:translate-x-[-4px] transition-transform">&larr; Back to Directory</button>
+                  <div class="bg-white p-8 rounded-2xl border border-slate-200 shadow-sm mb-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                      <div class="flex items-center gap-6">
+                          <div class="h-20 w-20 bg-slate-100 rounded-full flex items-center justify-center text-3xl font-bold text-slate-600 border border-slate-200">
+                              ${p.name[0]}
+                          </div>
+                          <div>
+                              <h1 class="text-3xl font-bold text-slate-900 mb-1">${p.name}</h1>
+                              <div class="flex gap-3 text-sm text-slate-500">
+                                  <span class="bg-slate-100 px-2 py-1 rounded">ID: #${p.id}</span>
+                                  <span class="flex items-center gap-1"><i data-lucide="calendar"></i> ${p.age} Years</span>
+                                  <span class="flex items-center gap-1"><i data-lucide="user"></i> ${p.gender}</span>
+                              </div>
+                          </div>
+                      </div>
+                      <div class="text-right bg-slate-50 p-4 rounded-xl border border-slate-100">
+                          <div class="text-xs font-bold text-slate-400 uppercase tracking-wide">Contact Info</div>
+                          <div class="font-bold text-slate-800 text-lg">${p.contact}</div>
+                      </div>
+                  </div>
+
+                  <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                      <!-- Prescriptions -->
+                      <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                          <div class="flex justify-between items-center mb-6">
+                              <h3 class="text-xl font-bold text-slate-800 flex items-center gap-2"><i data-lucide="pill" class="text-blue-500"></i> Prescriptions</h3>
+                              <button onclick="window.actions.editPrescription('new')" class="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-bold flex items-center gap-2 hover:bg-blue-700 transition shadow-sm"><i data-lucide="plus" class="h-4 w-4"></i> Create New</button>
+                          </div>
+                          <div class="space-y-4">
+                              ${prescriptions.map(rx => `
+                                  <div class="bg-slate-50 p-5 rounded-xl border border-slate-100 group hover:border-blue-200 transition">
+                                      <div class="flex justify-between mb-3">
+                                          <span class="font-bold text-slate-700 bg-white px-2 py-1 rounded border border-slate-100 text-sm">${rx.date}</span>
+                                          <button onclick="window.actions.editPrescription('${rx.id}')" class="text-blue-600 bg-blue-100 p-2 rounded-lg hover:bg-blue-600 hover:text-white transition"><i data-lucide="edit-2" class="h-4 w-4"></i></button>
+                                      </div>
+                                      <ul class="text-sm text-slate-700 space-y-2 mb-3">
+                                          ${rx.medicines.map(m => `<li class="flex items-center gap-2"><div class="w-1.5 h-1.5 bg-blue-400 rounded-full"></div> <span class="font-bold">${m.name}</span> <span class="text-slate-500">(${m.dosage})</span></li>`).join('')}
+                                      </ul>
+                                      <div class="text-xs text-slate-500 italic border-t border-slate-200 pt-3 flex gap-2"><i data-lucide="info" class="h-3 w-3 mt-0.5"></i> ${rx.instructions}</div>
+                                  </div>
+                              `).join('') || '<div class="text-center py-10 bg-slate-50 rounded-xl text-slate-400">No prescriptions recorded.</div>'}
+                          </div>
+                      </div>
+
+                      <!-- Reports & Notes -->
+                      <div class="space-y-8">
+                           <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                              <div class="flex justify-between items-center mb-6">
+                                  <h3 class="text-xl font-bold text-slate-800 flex items-center gap-2"><i data-lucide="file-text" class="text-orange-500"></i> Reports</h3>
+                                  <label class="bg-green-600 text-white px-4 py-2 rounded-lg text-sm font-bold cursor-pointer hover:bg-green-700 flex items-center gap-2 shadow-sm transition">
+                                      <i data-lucide="upload-cloud" class="h-4 w-4"></i> Upload
+                                      <input type="file" class="hidden" onchange="window.actions.uploadReport(this)">
+                                  </label>
+                              </div>
+                              <div class="space-y-3">
+                                  ${reports.map(r => `
+                                      <div class="flex items-center justify-between p-4 bg-slate-50 border border-slate-100 rounded-xl hover:bg-white hover:shadow-sm transition">
+                                          <div class="flex items-center gap-3">
+                                              <div class="h-10 w-10 bg-orange-100 text-orange-600 rounded-lg flex items-center justify-center"><i data-lucide="file" class="h-5 w-5"></i></div>
+                                              <div>
+                                                  <div class="text-sm font-bold text-slate-800">${r.title}</div>
+                                                  <div class="text-xs text-slate-500">${r.fileName || 'file'}</div>
+                                              </div>
+                                          </div>
+                                          <i data-lucide="eye" class="h-4 w-4 text-slate-400 cursor-pointer hover:text-blue-600"></i>
+                                      </div>
+                                  `).join('') || '<div class="text-center py-8 text-slate-400 text-sm">No reports available.</div>'}
+                              </div>
+                           </div>
+
+                           <div class="bg-yellow-50 p-6 rounded-2xl border border-yellow-200 shadow-sm relative overflow-hidden">
+                               <div class="absolute top-0 right-0 p-4 opacity-10"><i data-lucide="sticky-note" class="h-24 w-24 text-yellow-600"></i></div>
+                               <h3 class="font-bold text-yellow-800 mb-4 flex items-center gap-2 relative z-10"><i data-lucide="pen-tool"></i> Doctor's Notes</h3>
+                               <textarea class="w-full h-40 bg-white/80 border border-yellow-300 rounded-xl p-4 text-sm focus:ring-2 focus:ring-yellow-400 outline-none relative z-10" placeholder="Add clinical notes here..." onblur="window.actions.saveNotes('${p.id}', this.value)">${p.notes || ''}</textarea>
+                           </div>
+                      </div>
+                  </div>
+              `;
+          },
+
+          PrescriptionEditor: (data) => {
+             const medsHtml = data.medicines.map((m, i) => `
+                <div class="flex items-center gap-4 bg-slate-50 p-3 rounded-lg border border-slate-200 mb-2">
+                    <div class="flex-1 font-bold text-slate-800">${m.name}</div>
+                    <div class="text-sm bg-white px-2 py-1 rounded border border-slate-100">${m.dosage}</div>
+                    <div class="text-sm bg-white px-2 py-1 rounded border border-slate-100">${m.frequency}</div>
+                    <button onclick="window.actions.removeMedicine(${i})" class="text-red-500 hover:bg-red-50 p-2 rounded-full transition"><i data-lucide="trash-2" class="h-4 w-4"></i></button>
+                </div>
+             `).join('');
+
+             return `
+                 <div class="max-w-3xl mx-auto bg-white p-8 rounded-2xl shadow-xl border border-slate-200">
+                     <div class="flex justify-between items-center mb-8 border-b pb-4">
+                         <h2 class="text-2xl font-bold flex items-center gap-3 text-slate-800">
+                            <div class="bg-blue-100 p-2 rounded-lg text-blue-600"><i data-lucide="file-edit"></i></div>
+                            ${data.id.startsWith('new') ? 'New Prescription' : 'Edit Prescription'}
+                         </h2>
+                         <button onclick="window.actions.cancelEditRx()" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="h-6 w-6"></i></button>
+                     </div>
+                     
+                     <div class="mb-8 bg-blue-50 p-6 rounded-xl border border-blue-100">
+                         <h4 class="font-bold text-sm text-blue-800 mb-4 uppercase tracking-wide">Add Medication</h4>
+                         <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+                             <input id="med-name" placeholder="Drug Name" class="border p-3 rounded-lg text-sm outline-none focus:ring-2 focus:ring-blue-400">
+                             <input id="med-dose" placeholder="Dosage (e.g. 500mg)" class="border p-3 rounded-lg text-sm outline-none focus:ring-2 focus:ring-blue-400">
+                             <input id="med-freq" placeholder="Freq (e.g. 1-0-1)" class="border p-3 rounded-lg text-sm outline-none focus:ring-2 focus:ring-blue-400">
+                             <input id="med-dur" placeholder="Duration" class="border p-3 rounded-lg text-sm outline-none focus:ring-2 focus:ring-blue-400">
+                         </div>
+                         <button onclick="window.actions.addMedicine()" class="bg-blue-600 text-white px-6 py-2 rounded-lg text-sm font-bold hover:bg-blue-700 transition flex items-center gap-2"><i data-lucide="plus-circle" class="h-4 w-4"></i> Add to List</button>
+                     </div>
+
+                     <div class="mb-8">
+                         <h4 class="font-bold text-sm mb-3 text-slate-700 uppercase tracking-wide">Prescribed Medicines</h4>
+                         <div class="border rounded-xl p-4 min-h-[100px] bg-slate-50/50">
+                            ${medsHtml || '<div class="text-slate-400 italic text-sm text-center py-4">No medicines added yet. Use the form above.</div>'}
+                         </div>
+                     </div>
+
+                     <div class="mb-8">
+                         <label class="font-bold text-sm block mb-2 text-slate-700 uppercase tracking-wide">Usage Instructions</label>
+                         <textarea id="rx-instr" class="w-full border border-slate-300 p-4 rounded-xl outline-none focus:ring-2 focus:ring-blue-400 text-slate-700" rows="3" placeholder="e.g. Take after meals...">${data.instructions}</textarea>
+                     </div>
+
+                     <div class="flex gap-4 pt-4 border-t">
+                         <button onclick="window.actions.savePrescription()" class="bg-green-600 text-white px-8 py-3 rounded-xl hover:bg-green-700 font-bold shadow-lg transition flex items-center gap-2"><i data-lucide="check"></i> Save & Issue</button>
+                         <button onclick="window.actions.cancelEditRx()" class="bg-white border border-slate-300 text-slate-700 px-6 py-3 rounded-xl hover:bg-slate-50 font-bold transition">Discard</button>
+                     </div>
+                 </div>
+             `;
+          }
+      };
+
+      // --- ACTIONS (Exposed to Window) ---
+      window.actions = {
+          promptForKey() {
+              const key = prompt("Enter your Google Gemini API Key:\n\nIf you don't have one, get it from Google AI Studio.");
+              if (key && key.trim().length > 10) {
+                  localStorage.setItem('gemini_api_key', key.trim());
+                  window.location.reload();
+              }
+          },
+          goToPatientLogin() {
+              window.appState.view = 'patient_login';
+              render();
+          },
+          setRole(role) {
+              window.appState.role = role;
+              window.appState.view = 'home'; // Reset view to home when role changes
+              render();
+          },
+          processPatientLogin(name) {
+              if(!name.trim()) return;
+              const cleanName = name.trim();
+              const patients = DB.getPatients();
+              let p = patients.find(x => x.name.toLowerCase() === cleanName.toLowerCase());
+              
+              if (!p) {
+                  // Create new
+                  p = { 
+                      id: Date.now().toString(), 
+                      name: cleanName, 
+                      age: 30, // Default
+                      gender: 'Unknown', 
+                      contact: 'Not set', 
+                      bloodType: 'Unknown', 
+                      history: 'None', 
+                      notes: 'New patient profile created.', 
+                      cycleData: { lastPeriodStart: new Date().toISOString().split('T')[0], cycleLength: 28 },
+                      pregnancyData: { isPregnant: false, dueDate: '' }
+                  };
+                  patients.push(p);
+                  DB.savePatients(patients);
+              }
+              
+              window.appState.currentPatientId = p.id;
+              window.appState.role = 'patient';
+              window.appState.view = 'home';
+
+              // Trigger AI tips generation when patient loads
+              setTimeout(async () => {
+                 const prescriptions = DB.getPrescriptions().filter(pr => pr.patientId === window.appState.currentPatientId);
+                 const meds = prescriptions.flatMap(pr => pr.medicines);
+                 const tips = await AIService.getHealthyTips(meds);
+                 const list = document.getElementById('health-tips-list');
+                 if(list) list.innerHTML = tips.map(t => `<li class="flex gap-2 items-start"><span class="mt-1.5 h-2 w-2 rounded-full bg-emerald-500 shrink-0"></span><span class="text-sm text-emerald-900">${t}</span></li>`).join('');
+              }, 100);
+
+              render();
+          },
+          logout() { window.appState.role = null; window.appState.view = 'landing'; window.appState.currentPatientId = null; window.appState.selectedPatientId = null; render(); },
+          setView(v) { window.appState.view = v; render(); },
+          
+          // Patient Actions
+          callAmbulance() {
+              alert(`Initiating Emergency Call to ${APP_CONFIG.emergencyNumber}...`);
+              // In a real mobile environment: window.location.href = `tel:${APP_CONFIG.emergencyNumber}`;
+          },
+          async askFirstAid() {
+              const input = document.getElementById('fa-input');
+              if(!input || !input.value) return;
+              window.appState.aiResponse = "Heal Point AI is analyzing your request...";
+              render(); // show loading
+              const response = await AIService.getFirstAid(input.value);
+              window.appState.aiResponse = response;
+              render();
+          },
+          presetFA(query) {
+             const input = document.getElementById('fa-input');
+             if(input) { 
+                 input.value = query + " instructions"; 
+                 this.askFirstAid(); 
+             } else {
+                 // If not on view, nav then ask (simplified)
+                 window.appState.view = 'first_aid';
+                 render();
+                 setTimeout(() => {
+                     const inp = document.getElementById('fa-input');
+                     if(inp) { inp.value = query + " instructions"; this.askFirstAid(); }
+                 }, 100);
+             }
+          },
+
+          // Women's Health Actions
+          savePregnancy(date) {
+              const pid = window.appState.currentPatientId;
+              const patients = DB.getPatients();
+              const p = patients.find(x => x.id === pid);
+              if (p) {
+                  // Fixing key name from QU to dueDate in actual object structure
+                  p.pregnancyData = { isPregnant: true, dueDate: date }; 
+                  DB.savePatients(patients);
+                  render();
+              }
+          },
+          async askPregnancy(week) {
+             const input = document.getElementById('preg-input');
+             const output = document.getElementById('preg-ai-res');
+             if(!input || !input.value) return;
+             
+             output.innerHTML = "Consulting AI...";
+             output.classList.remove('hidden');
+             
+             const res = await AIService.getPregnancyAdvice(input.value, week);
+             output.innerHTML = res;
+          },
+
+          // Doctor Actions
+          docView(v) { window.appState.view = v; window.appState.selectedPatientId = null; render(); },
+          selectPatient(id) { window.appState.selectedPatientId = id; window.appState.editingPrescription = null; render(); },
+          deletePatient(id) {
+              if(!confirm('Are you sure you want to delete this patient profile? All associated records will be removed.')) return;
+              
+              // Remove Patient
+              let patients = DB.getPatients();
+              patients = patients.filter(p => p.id !== id);
+              DB.savePatients(patients);
+
+              // Remove associated Data
+              let rx = DB.getPrescriptions();
+              rx = rx.filter(p => p.patientId !== id);
+              DB.savePrescriptions(rx);
+              
+              let reports = DB.getReports();
+              reports = reports.filter(r => r.patientId !== id);
+              DB.saveReports(reports);
+              
+              // Reset Selection if needed
+              if(window.appState.selectedPatientId === id) {
+                  window.appState.selectedPatientId = null;
+              }
+              
+              render();
+          },
+          saveNewPatient(form) {
+              const isFemale = form.gender.value === 'Female';
+              const p = {
+                  id: Date.now().toString(),
+                  name: form.name.value,
+                  age: form.age.value,
+                  gender: form.gender.value,
+                  contact: form.contact.value,
+                  history: form.history.value,
+                  bloodType: form.bloodType.value,
+                  notes: '',
+                  cycleData: { 
+                      lastPeriodStart: isFemale && form.lastCycle.value ? form.lastCycle.value : new Date().toISOString().split('T')[0], 
+                      cycleLength: 28 
+                  },
+                  pregnancyData: { 
+                      isPregnant: isFemale && form.isPregnant.value === 'true', 
+                      dueDate: isFemale && form.isPregnant.value === 'true' ? form.dueDate.value : '' 
+                  }
+              };
+              const list = DB.getPatients();
+              list.push(p);
+              DB.savePatients(list);
+              this.docView('list');
+          },
+          uploadReport(input) {
+              if (input.files && input.files[0]) {
+                  const file = input.files[0];
+                  const r = {
+                      id: Date.now().toString(),
+                      patientId: window.appState.selectedPatientId,
+                      title: 'New Uploaded Report',
+                      date: new Date().toISOString().split('T')[0],
+                      type: 'External Upload',
+                      fileName: file.name
+                  };
+                  const list = DB.getReports();
+                  list.push(r);
+                  DB.saveReports(list);
+                  render(); // Refresh list
+              }
+          },
+          saveNotes(pid, text) {
+              const patients = DB.getPatients();
+              const p = patients.find(x => x.id === pid);
+              if (p) { p.notes = text; DB.savePatients(patients); }
+          },
+
+          // Prescription Edit Actions
+          editPrescription(id) {
+              if (id === 'new') {
+                  window.appState.editingPrescription = { 
+                      id: 'new-' + Date.now(), 
+                      patientId: window.appState.selectedPatientId, 
+                      date: new Date().toISOString().split('T')[0],
+                      doctorName: 'Current Doctor',
+                      instructions: '',
+                      medicines: []
+                  };
+              } else {
+                  const p = DB.getPrescriptions().find(x => x.id === id);
+                  window.appState.editingPrescription = JSON.parse(JSON.stringify(p)); // Deep copy
+              }
+              render();
+          },
+          cancelEditRx() { window.appState.editingPrescription = null; render(); },
+          addMedicine() {
+             const name = document.getElementById('med-name').value;
+             const dosage = document.getElementById('med-dose').value;
+             const frequency = document.getElementById('med-freq').value;
+             if(name) {
+                 window.appState.editingPrescription.medicines.push({ name, dosage, frequency, duration: document.getElementById('med-dur').value });
+                 render(); 
+             }
+          },
+          removeMedicine(idx) {
+              window.appState.editingPrescription.medicines.splice(idx, 1);
+              render();
+          },
+          savePrescription() {
+              const rx = window.appState.editingPrescription;
+              // Update instructions from DOM
+              rx.instructions = document.getElementById('rx-instr').value;
+              
+              const list = DB.getPrescriptions();
+              if (rx.id.startsWith('new')) {
+                  rx.id = Date.now().toString();
+                  list.push(rx);
+              } else {
+                  const idx = list.findIndex(x => x.id === rx.id);
+                  if (idx !== -1) list[idx] = rx;
+              }
+              DB.savePrescriptions(list);
+              window.appState.editingPrescription = null;
+              render();
+          },
+          resetData() {
+            if(confirm('Reset App Data: This will clear all changes and restore default patients. Proceed?')) {
+                localStorage.clear();
+                window.location.reload();
+            }
+          }
+      };
+
+      // --- INIT ---
+      render();
+
+    </script>
+</body>
+</html>
